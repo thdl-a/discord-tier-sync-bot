@@ -2,12 +2,23 @@
 
 A Discord bot for the ELC 6mans server that keeps each member's **tier role** in sync with the RSC league's public Google Sheet.
 
-- Matches **Discord ID → RSC ID** (MMS tab), then **RSC ID → tier** (Contracts tab).
-- Runs **daily** on a schedule, or on demand with `/sync`.
-- Members not on the sheet (or with a blank tier) get the **Spectator** role.
-- Staff can **manually tier** a spectator by adding a tier role while keeping Spectator; the sync leaves them alone.
-- Anyone can look up a player's **MMR** with `/mmr @player`.
-- Posts a change report to a staff channel after each sync, and **refuses to run** if the sheet looks broken (e.g. it would demote a large share of players at once).
+## Overview
+
+ELC players also compete in the RSC league, where their tier changes from season to season. This bot replaces manual role editing:
+
+1. It matches each member's **Discord ID → RSC ID** (MMS tab), then **RSC ID → contract** (Contracts tab).
+2. Contracted players get their tier role. Everyone else gets **Spectator**.
+3. It syncs **daily**, or on demand with `/sync`, and posts a change report to a staff channel.
+
+**Features**
+- Previews (`dry_run`) and a safety guard that refuses to run if the sheet looks broken.
+- Staff overrides: a manual tier for spectators, and a `NoSync` role for players promoted above their sheet tier.
+- `/mmr` lookup for everyone, and `/unlinked` to find members missing from MMS.
+- New seasons are switched from Discord with `/contracts`.
+
+**Built with** Python (3.9+), discord.py and pytest. No database or paid services: it reads the public sheet as CSV and runs on an ordinary Windows PC or a small Linux server.
+
+See [CHANGELOG.md](CHANGELOG.md) for version history.
 
 ## Commands
 
@@ -71,7 +82,7 @@ python3 -m venv .venv
 ```
 Run `/sync dry_run:true` first and read the report before doing a live sync.
 
-### 4. Host 24/7 for free on Google Cloud
+### 4. Option: host on Linux (e.g. Google Cloud's free tier)
 1. Create a Google Cloud account and project. Then go to **Billing → Budgets & alerts** and create a budget of **$1** with email alerts.
 2. Create a VM under **Compute Engine → VM instances → Create**:
    - Region **us-west1**, **us-central1**, or **us-east1** (only these are in the free tier)
@@ -92,7 +103,7 @@ Run `/sync dry_run:true` first and read the report before doing a live sync.
 
 Useful commands on the VM: `sudo systemctl status elc-bot`, `journalctl -u elc-bot -f`.
 
-## Run on a Windows PC instead
+### 5. Option: host on a Windows PC
 Needs Python 3.9+ and Git. In PowerShell:
 ```powershell
 git clone https://github.com/thdl-a/discord-tier-sync-bot.git
@@ -115,6 +126,6 @@ config.py         .env loading/validation
 sheets.py         Google Sheet CSV fetch + parsing
 sync.py           role planning (pure) + applying changes
 cogs/commands.py  slash commands
-deploy/           VM setup, systemd service, update script
+deploy/           Linux and Windows setup and update scripts
 tests/            pytest unit tests
 ```
