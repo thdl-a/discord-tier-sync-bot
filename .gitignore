@@ -1,0 +1,21 @@
+# Secrets & runtime data
+.env
+exclusions.json
+.exclusions-*.tmp
+
+# Personal docs (not part of the repo)
+career-doc.webloc
+*.webloc
+*.gdoc
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
