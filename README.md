@@ -15,7 +15,7 @@ A Discord bot for the ELC 6mans server that keeps each member's **tier role** in
 |---|---|---|
 | `/mmr @player` | Everyone | Shows name, tier, effective and base MMR, status, franchise, team |
 | `/sync [dry_run] [force]` | Staff | Syncs now. `dry_run:true` previews only; `force:true` overrides the safety guard |
-| `/clearmanual [confirm]` | `CLEAR_ROLE` only (default Bot Overseer) | Removes tiers from spectators who aren't contracted. Previews unless `confirm:true` |
+| `/clearmanual [confirm]` | `CLEAR_ROLE` only (default Admin) | Removes tiers from spectators who aren't contracted. Previews unless `confirm:true` |
 | `/unlinked` | Staff | Privately lists members who aren't in the MMS tab |
 | `/contracts <link>` | Staff | Switches to a new season's sheet after checking it, then posts a preview |
 

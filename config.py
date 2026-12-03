@@ -97,7 +97,7 @@ def load_config() -> Config:
         tier_roles=tier_roles,
         spectator_role=os.getenv("SPECTATOR_ROLE", "Spectator").strip() or "Spectator",
         staff_roles=tuple(r.strip() for r in _req("STAFF_ROLE").split(",") if r.strip()),
-        clear_role=os.getenv("CLEAR_ROLE", "Bot Overseer").strip() or "Bot Overseer",
+        clear_role=os.getenv("CLEAR_ROLE", "Admin").strip() or "Admin",
         nosync_role=os.getenv("NOSYNC_ROLE", "NoSync").strip() or "NoSync",
         log_channel_id=_int("LOG_CHANNEL_ID"),
         sync_time=sync_time,
