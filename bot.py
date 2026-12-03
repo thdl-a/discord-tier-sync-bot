@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 
 import discord
 from discord.ext import commands, tasks
 
 from config import Config, load_config
-from exclusions import ExclusionStore
-from sheets import SheetClient
+from sheets import SheetClient, load_sheet_id
 from sync import SyncResult, run_sync, send_report
 
 log = logging.getLogger("elc-bot")
+SHEET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sheet_override.json")
 
 
 class TierBot(commands.Bot):
@@ -23,8 +24,9 @@ class TierBot(commands.Bot):
         super().__init__(command_prefix=commands.when_mentioned, intents=intents,
                          allowed_mentions=discord.AllowedMentions.none())
         self.cfg = cfg
-        self.sheets = SheetClient(cfg.sheet_id, cfg.mms_tab, cfg.contracts_tab, cfg.columns)
-        self.exclusions = ExclusionStore(cfg.exclusions_path)
+        self.sheet_file = SHEET_FILE
+        self.sheets = SheetClient(load_sheet_id(SHEET_FILE, cfg.sheet_id), cfg.mms_tab, cfg.contracts_tab,
+                                  cfg.columns)
         self.sync_lock = asyncio.Lock()
         self.daily_sync = tasks.loop(time=cfg.sync_time)(self._daily_sync)
         self.daily_sync.before_loop(self.wait_until_ready)

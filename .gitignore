@@ -1,5 +1,7 @@
 # Secrets & runtime data
 .env
+sheet_override.json
+sheet_override.json.tmp
 exclusions.json
 .exclusions-*.tmp
 
@@ -7,6 +9,7 @@ exclusions.json
 career-doc.webloc
 *.webloc
 *.gdoc
+discord-commands.txt
 
 # Python
 .venv/

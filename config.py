@@ -5,12 +5,12 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 from datetime import time
-from typing import Tuple
+from typing import FrozenSet, Tuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
-from sheets import SheetColumns
+from sheets import SheetColumns, norm_status
 
 
 class ConfigError(Exception):
@@ -27,11 +27,13 @@ class Config:
     columns: SheetColumns
     tier_roles: Tuple[str, ...]
     spectator_role: str
-    staff_role: str
+    staff_roles: Tuple[str, ...]
+    clear_role: str  # the only role allowed to run /clearmanual
+    nosync_role: str  # members with this role are never changed
     log_channel_id: int
     sync_time: time  # timezone-aware
     max_demote_pct: float
-    exclusions_path: str
+    ignore_statuses: FrozenSet[str]  # normalised; these players don't count as contracted
 
 
 def _req(name: str) -> str:
@@ -87,14 +89,19 @@ def load_config() -> Config:
             ct_name=_req("CT_NAME_COL"),
             ct_tier=_req("CT_TIER_COL"),
             ct_mmr=_req("CT_MMR_COL"),
+            ct_base_mmr=_req("CT_BASE_MMR_COL"),
+            ct_status=_req("CT_STATUS_COL"),
             ct_franchise=_req("CT_FRANCHISE_COL"),
             ct_team=_req("CT_TEAM_COL"),
         ),
         tier_roles=tier_roles,
         spectator_role=os.getenv("SPECTATOR_ROLE", "Spectator").strip() or "Spectator",
-        staff_role=_req("STAFF_ROLE"),
+        staff_roles=tuple(r.strip() for r in _req("STAFF_ROLE").split(",") if r.strip()),
+        clear_role=os.getenv("CLEAR_ROLE", "Bot Overseer").strip() or "Bot Overseer",
+        nosync_role=os.getenv("NOSYNC_ROLE", "NoSync").strip() or "NoSync",
         log_channel_id=_int("LOG_CHANNEL_ID"),
         sync_time=sync_time,
         max_demote_pct=max_pct,
-        exclusions_path=os.getenv("EXCLUSIONS_PATH", "exclusions.json").strip() or "exclusions.json",
+        ignore_statuses=frozenset(
+            norm_status(s) for s in os.getenv("IGNORE_STATUSES", "Perm FA in Waiting,Former,Dropped").split(",") if norm_status(s)),
     )

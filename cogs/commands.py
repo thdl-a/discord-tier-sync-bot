@@ -1,17 +1,16 @@
-"""Slash commands: /mmr, /sync, /exclude add|remove|list|restore."""
+"""Slash commands: /mmr, /sync, /clearmanual, /unlinked and /contracts."""
 
 from __future__ import annotations
 
-import io
-import json
-from typing import TYPE_CHECKING, Optional
+from collections import Counter
+from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from sheets import SheetError
-from sync import run_sync, send_report
+from sheets import SheetClient, SheetError, extract_sheet_id, save_sheet_id
+from sync import chunk_lines, find_unlinked, run_clear, run_sync, send_report, snapshot
 
 if TYPE_CHECKING:
     from bot import TierBot
@@ -26,19 +25,29 @@ class NotStaff(app_commands.CheckFailure):
 def staff_only():
     async def predicate(interaction: discord.Interaction) -> bool:
         user = interaction.user
-        staff_role = interaction.client.cfg.staff_role
+        staff_roles = interaction.client.cfg.staff_roles
         if isinstance(user, discord.Member) and (
-            user.guild_permissions.administrator or any(r.name == staff_role for r in user.roles)
+            user.guild_permissions.administrator or any(r.name in staff_roles for r in user.roles)
         ):
             return True
-        raise NotStaff(f"You need the **{staff_role}** role to use this command.")
+        raise NotStaff(f"You need one of these roles to use this command: **{', '.join(staff_roles)}**.")
+
+    return app_commands.check(predicate)
+
+
+def clear_role_only():
+    """Only the CLEAR_ROLE holder; Administrator permission alone isn't enough."""
+    async def predicate(interaction: discord.Interaction) -> bool:
+        role = interaction.client.cfg.clear_role
+        user = interaction.user
+        if isinstance(user, discord.Member) and any(r.name == role for r in user.roles):
+            return True
+        raise NotStaff(f"You need the **{role}** role to use this command.")
 
     return app_commands.check(predicate)
 
 
 class TierCommands(commands.Cog):
-    exclude = app_commands.Group(name="exclude", description="Manage players the tier sync won't touch")
-
     def __init__(self, bot: "TierBot"):
         self.bot = bot
 
@@ -50,14 +59,6 @@ class TierCommands(commands.Cog):
             await interaction.response.send_message(msg, ephemeral=True)
         if not isinstance(error, NotStaff):
             raise error
-
-    async def _post_backup(self, action: str) -> None:
-        """Post the full exclusion list to the staff channel so it can be restored if the server is lost."""
-        store = self.bot.exclusions
-        file = discord.File(io.BytesIO(store.to_json().encode()), filename="exclusions.json")
-        channel = await self.bot.log_channel()
-        await channel.send(f"**Exclusion list backup** ({len(store)} player(s)). {action}\n"
-                           "Restore with `/exclude restore` and this file.", file=file, allowed_mentions=NO_PINGS)
 
     # ------------------------------------------------------------ /mmr
 
@@ -76,13 +77,14 @@ class TierCommands(commands.Cog):
         elif not rsc:
             msg = f"{player.mention} isn't linked to an RSC ID in the MMS tab."
         elif not contract:
-            msg = f"{player.mention} (RSC ID `{rsc}`) isn't on the Contracts sheet."
+            msg = f"{player.mention} isn't on the Contracts sheet."
         else:
             embed = discord.Embed(title=contract.name or player.display_name, color=discord.Color.blurple())
             embed.set_thumbnail(url=player.display_avatar.url)
-            embed.add_field(name="MMR", value=contract.mmr or "n/a")
+            embed.add_field(name="Effective MMR", value=contract.mmr or "n/a")
+            embed.add_field(name="Base MMR", value=contract.base_mmr or "n/a")
             embed.add_field(name="Tier", value=contract.tier or "n/a")
-            embed.add_field(name="RSC ID", value=contract.rsc_id)
+            embed.add_field(name="Status", value=contract.status or "n/a")
             embed.add_field(name="Franchise", value=contract.franchise or "n/a")
             embed.add_field(name="Team", value=contract.team or "n/a")
             await interaction.followup.send(embed=embed, allowed_mentions=NO_PINGS)
@@ -102,68 +104,87 @@ class TierCommands(commands.Cog):
         await interaction.response.defer(ephemeral=True, thinking=True)
         result = await run_sync(self.bot, dry_run=dry_run, force=force)
         if dry_run:
-            await send_report(interaction.followup, result)
+            await send_report(interaction.followup, result, ephemeral=True)
             return
-        result.summary += f"\nTriggered by {interaction.user.display_name}" + (" (forced)" if force else "")
+        result.summary += f"\nTriggered by {interaction.user.mention}" + (" (forced)" if force else "")
         channel = await self.bot.log_channel()
         await send_report(channel, result)
         status = "aborted" if result.aborted else "done"
         await interaction.followup.send(f"Sync {status}. Report posted in <#{self.bot.cfg.log_channel_id}>.")
 
-    # ------------------------------------------------------------ /exclude
+    # ------------------------------------------------------------ /clearmanual
 
-    @exclude.command(name="add", description="Stop the tier sync from changing this player's roles")
-    @app_commands.describe(player="Player to exclude", note="Optional reason, e.g. 'spectator, manually set to Elite'")
-    @staff_only()
-    async def exclude_add(self, interaction: discord.Interaction, player: discord.Member, note: Optional[str] = None):
-        added = self.bot.exclusions.add(player.id, player.display_name, note, interaction.user.display_name)
-        if not added:
-            await interaction.response.send_message(f"{player.mention} is already excluded.", ephemeral=True)
+    @app_commands.command(name="clearmanual",
+                          description="Remove tiers from spectators who aren't contracted")
+    @app_commands.describe(confirm="Leave off to preview. Set to True to remove the tiers.")
+    @app_commands.guild_only()
+    @clear_role_only()
+    async def clearmanual(self, interaction: discord.Interaction, confirm: bool = False):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        result = await run_clear(self.bot, apply=confirm)
+        if not confirm or result.aborted:
+            await send_report(interaction.followup, result, ephemeral=True)
             return
-        await interaction.response.send_message(
-            f"Excluded {player.mention}. The sync will no longer change their roles.", allowed_mentions=NO_PINGS)
-        await self._post_backup(f"Added {player.display_name} ({player.id}).")
+        result.summary += f"\nTriggered by {interaction.user.mention}"
+        await send_report(await self.bot.log_channel(), result)
+        await interaction.followup.send(f"Done. Report posted in <#{self.bot.cfg.log_channel_id}>.", ephemeral=True)
 
-    @exclude.command(name="remove", description="Let the tier sync manage this player's roles again")
-    @app_commands.describe(player="Player to remove from the exclusion list")
-    @staff_only()
-    async def exclude_remove(self, interaction: discord.Interaction, player: discord.User):
-        if self.bot.exclusions.remove(player.id) is None:
-            await interaction.response.send_message(f"{player.mention} isn't on the exclusion list.", ephemeral=True)
-            return
-        await interaction.response.send_message(
-            f"Removed {player.mention} from the exclusion list. The next sync will manage their roles.",
-            allowed_mentions=NO_PINGS)
-        await self._post_backup(f"Removed {player.display_name} ({player.id}).")
+    # ------------------------------------------------------------ /unlinked
 
-    @exclude.command(name="list", description="Show players the tier sync won't touch")
+    @app_commands.command(name="unlinked", description="List server members who aren't in the MMS tab")
+    @app_commands.guild_only()
     @staff_only()
-    async def exclude_list(self, interaction: discord.Interaction):
-        entries = self.bot.exclusions.entries()
-        if not entries:
-            await interaction.response.send_message("The exclusion list is empty.", ephemeral=True)
-            return
-        lines = []
-        for did, e in sorted(entries.items(), key=lambda kv: kv[1].get("name", "").lower()):
-            note = f": {e['note']}" if e.get("note") else ""
-            lines.append(f"<@{did}> ({e.get('name', '?')}){note}")
-        text = f"**Excluded players ({len(lines)})**\n" + "\n".join(lines)
-        if len(text) <= 2000:
-            await interaction.response.send_message(text, ephemeral=True, allowed_mentions=NO_PINGS)
-        else:
-            file = discord.File(io.BytesIO(self.bot.exclusions.to_json().encode()), filename="exclusions.json")
-            await interaction.response.send_message(f"{len(lines)} excluded players (see file).", file=file,
-                                                    ephemeral=True)
-
-    @exclude.command(name="restore", description="Replace the exclusion list with a backup file")
-    @app_commands.describe(file="An exclusions.json backup posted by the bot")
-    @staff_only()
-    async def exclude_restore(self, interaction: discord.Interaction, file: discord.Attachment):
+    async def unlinked(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        guild = interaction.guild
+        if not guild.chunked:
+            await guild.chunk()
         try:
-            entries = self.bot.exclusions.parse((await file.read()).decode("utf-8"))
-        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as e:
-            await interaction.response.send_message(f"That file isn't a valid exclusion backup: {e}", ephemeral=True)
+            data = await self.bot.sheets.get(force=True)
+        except SheetError as e:
+            await interaction.followup.send(f"Couldn't read the sheet: {e}", ephemeral=True)
             return
-        self.bot.exclusions.replace(entries)
-        await interaction.response.send_message(f"Restored {len(entries)} exclusion(s).")
-        await self._post_backup(f"Restored from backup by {interaction.user.display_name}.")
+        lines = find_unlinked(snapshot(guild.members), data, self.bot.cfg.tier_roles, self.bot.cfg.spectator_role)
+        if not lines:
+            await interaction.followup.send("Every member is in the MMS tab.", ephemeral=True)
+            return
+        text = f"**Not in MMS ({len(lines)})**\n" + "\n".join(f"- {line}" for line in lines)
+        for chunk in chunk_lines(text):
+            await interaction.followup.send(chunk, ephemeral=True, allowed_mentions=NO_PINGS)
+
+    # ------------------------------------------------------------ /contracts
+
+    @app_commands.command(name="contracts", description="Switch to a new season's contracts sheet")
+    @app_commands.describe(link="Link to the Google Sheet (viewable by anyone with the link)")
+    @staff_only()
+    async def contracts(self, interaction: discord.Interaction, link: str):
+        sheet_id = extract_sheet_id(link)
+        if not sheet_id:
+            await interaction.response.send_message(
+                "That isn't a Google Sheets link. Paste the full `https://docs.google.com/spreadsheets/d/...` address.",
+                ephemeral=True)
+            return
+        await interaction.response.defer(ephemeral=True, thinking=True)
+        cfg = self.bot.cfg
+        candidate = SheetClient(sheet_id, cfg.mms_tab, cfg.contracts_tab, cfg.columns)
+        try:
+            data = await candidate.get(force=True)
+        except SheetError as e:
+            await interaction.followup.send(f"Kept the current sheet. The new one failed the check: {e}")
+            return
+
+        async with self.bot.sync_lock:  # don't switch in the middle of a sync
+            save_sheet_id(self.bot.sheet_file, sheet_id, cfg.sheet_id)
+            self.bot.sheets.use(sheet_id, data)
+
+        tiers = Counter(c.tier or "(blank)" for c in data.contracts.values())
+        breakdown = ", ".join(f"{tier} {count}" for tier, count in tiers.most_common())
+        channel = await self.bot.log_channel()
+        await channel.send(
+            f"**Contracts sheet changed** by {interaction.user.mention}\n"
+            f"<https://docs.google.com/spreadsheets/d/{sheet_id}>\n"
+            f"{len(data.contracts)} players: {breakdown}\n"
+            "Preview of the next sync is below. Check it before the daily run applies it.",
+            allowed_mentions=NO_PINGS)
+        await send_report(channel, await run_sync(self.bot, dry_run=True))
+        await interaction.followup.send(f"Switched. Check the preview in <#{cfg.log_channel_id}>.")

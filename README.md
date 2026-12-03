@@ -5,7 +5,7 @@ A Discord bot for the ELC 6mans server that keeps each member's **tier role** in
 - Matches **Discord ID → RSC ID** (MMS tab), then **RSC ID → tier** (Contracts tab).
 - Runs **daily** on a schedule, or on demand with `/sync`.
 - Members not on the sheet (or with a blank tier) get the **Spectator** role.
-- Staff can **exclude** players (e.g. spectators manually given a tier) so the sync never touches them.
+- Staff can **manually tier** a spectator by adding a tier role while keeping Spectator; the sync leaves them alone.
 - Anyone can look up a player's **MMR** with `/mmr @player`.
 - Posts a change report to a staff channel after each sync, and **refuses to run** if the sheet looks broken (e.g. it would demote a large share of players at once).
 
@@ -13,31 +13,46 @@ A Discord bot for the ELC 6mans server that keeps each member's **tier role** in
 
 | Command | Who | What it does |
 |---|---|---|
-| `/mmr @player` | Everyone | Shows name, RSC ID, tier, MMR, franchise, team |
+| `/mmr @player` | Everyone | Shows name, tier, effective and base MMR, status, franchise, team |
 | `/sync [dry_run] [force]` | Staff | Syncs now. `dry_run:true` previews only; `force:true` overrides the safety guard |
-| `/exclude add @player [note]` | Staff | Sync stops managing this player's roles |
-| `/exclude remove @player` | Staff | Sync manages this player again (from the next sync) |
-| `/exclude list` | Staff | Lists excluded players |
-| `/exclude restore <file>` | Staff | Restores the list from a backup the bot posted |
+| `/clearmanual [confirm]` | `CLEAR_ROLE` only (default Bot Overseer) | Removes tiers from spectators who aren't contracted. Previews unless `confirm:true` |
+| `/unlinked` | Staff | Privately lists members who aren't in the MMS tab |
+| `/contracts <link>` | Staff | Switches to a new season's sheet after checking it, then posts a preview |
 
-"Staff" means the `STAFF_ROLE` role, or the Administrator permission.
+"Staff" means any role listed in `STAFF_ROLE` (comma-separated), or the Administrator permission.
 
 ## How a sync decides roles
 
-For each member (bots and excluded players are skipped):
+For each member (bots and `NoSync` holders are skipped):
 
-1. Discord ID found in MMS → RSC ID → Contracts row with a tier → **that tier's role**.
-2. Not in MMS, not in Contracts, or blank tier → **Spectator**.
+**Contracted** means a Contracts row with an MMR and a tier, whose status isn't in `IGNORE_STATUSES` (default: Perm FA in Waiting, Former, Dropped).
+
+1. Discord ID found in MMS → RSC ID → contracted → **that tier's role**.
+2. Not in MMS or not contracted → **Spectator**, unless they already hold Spectator **and** a tier role (a manual tier, left alone).
 3. Tier with no matching role in `TIER_ROLES`, or conflicting sheet rows → **left untouched** and listed in the report.
 
-The member ends up with exactly one managed role (a tier or Spectator). Other roles are never touched.
+Apart from manual tiers, the member ends up with exactly one managed role (a tier or Spectator). Other roles are never touched.
+
+## Manual tiers for spectators
+To let a spectator play at a tier, add the tier role and **keep Spectator on**. To end it, remove the tier role. If the player later appears on the sheet, the sync takes over: it sets the sheet tier and removes Spectator.
+
+## New season
+Run `/contracts link:<new sheet link>` in Discord. The bot checks that the sheet is public and has the expected tabs and columns, switches without a restart, and posts a dry-run preview to the staff channel. If the check fails, it keeps the current sheet. Switch once the new sheet is filled in, because the daily sync uses it from then on.
+
+The choice is saved in `sheet_override.json`. Editing `SHEET_ID` in `.env` (then restarting) overrides it.
+
+## NoSync role
+Give a member the `NoSync` role (`NOSYNC_ROLE`) and neither the sync nor `/clearmanual` will change their roles, even if they're contracted. Use it for players promoted above their sheet tier. Remove the role to have the next sync manage them again.
+
+## Clearing manual tiers
+`/clearmanual` previews who would lose a tier; `/clearmanual confirm:true` removes it. It only touches members who hold Spectator **and** a tier role and aren't contracted. They keep Spectator. It changes nothing else and never runs on a schedule.
 
 ## Setup
 
 ### 1. Discord bot (free)
 1. In the [Developer Portal](https://discord.com/developers/applications), click **New Application**, open **Bot**, then **Reset Token** and copy the token.
 2. On the same page, turn on **Server Members Intent**.
-3. Under **OAuth2 → URL Generator**, select scopes `bot` + `applications.commands` and the permission **Manage Roles**. Open the URL and add the bot to the server.
+3. Under **OAuth2 → URL Generator**, select scopes `bot` + `applications.commands` and the permission **Manage Roles**, **View Channels**, **Send Messages** and **Embed Links**. Open the URL and add the bot to the server.
 4. In **Server Settings → Roles**, drag the bot's role **above** every tier role and Spectator. Create the Spectator role if it doesn't exist.
 5. In Discord settings, turn on **Developer Mode**. You can then right-click the server or a channel and choose **Copy ID**.
 
@@ -77,16 +92,12 @@ Run `/sync dry_run:true` first and read the report before doing a live sync.
 
 Useful commands on the VM: `sudo systemctl status elc-bot`, `journalctl -u elc-bot -f`.
 
-## Exclusion list backups
-The exclusion list lives in `exclusions.json` on the server. Each time it changes, the bot posts the full file to the staff channel. If the server is ever rebuilt, run `/exclude restore` with the latest posted file.
-
 ## Project layout
 ```
 bot.py            entry point, daily scheduler
 config.py         .env loading/validation
 sheets.py         Google Sheet CSV fetch + parsing
 sync.py           role planning (pure) + applying changes
-exclusions.py     exclusion list storage
 cogs/commands.py  slash commands
 deploy/           VM setup, systemd service, update script
 tests/            pytest unit tests
