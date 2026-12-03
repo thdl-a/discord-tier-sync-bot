@@ -2,6 +2,8 @@
 .env
 sheet_override.json
 sheet_override.json.tmp
+last_sync.json
+bot.log*
 exclusions.json
 .exclusions-*.tmp
 

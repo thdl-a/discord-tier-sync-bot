@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Collection, Iterable, List, Optional, Sequence
 
 import discord
 
+from schedule import record_sync
 from sheets import Contract, SheetData, SheetError, norm_status
 
 if TYPE_CHECKING:
@@ -312,6 +313,8 @@ async def run_sync(bot: "TierBot", *, dry_run: bool = False, force: bool = False
             notes.append("Safety guard would block a live run: " + reason)
 
         failures = [] if dry_run else await apply_changes(ctx, plan.changes, cfg.spectator_role)
+        if not dry_run:
+            record_sync()
         s, d = format_report(plan, dry_run=dry_run, spectator_role=cfg.spectator_role,
                              failures=failures, notes=notes, anomalies=ctx.data.anomalies)
         return SyncResult(s, d)

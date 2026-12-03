@@ -92,9 +92,25 @@ Run `/sync dry_run:true` first and read the report before doing a live sync.
 
 Useful commands on the VM: `sudo systemctl status elc-bot`, `journalctl -u elc-bot -f`.
 
+## Run on a Windows PC instead
+Needs Python 3.9+ and Git. In PowerShell:
+```powershell
+git clone https://github.com/thdl-a/discord-tier-sync-bot.git
+cd discord-tier-sync-bot
+# copy your .env into this folder, then:
+powershell -ExecutionPolicy Bypass -File deploy\windows\setup.ps1
+```
+This installs the dependencies and creates a scheduled task, `DiscordTierBot`, that starts the bot (no window) when you log in and restarts it within 5 minutes if it stops. Set the PC not to sleep. If it's off at the sync time, the sync runs after it comes back. Logs are in `bot.log`.
+
+- Update: `powershell -ExecutionPolicy Bypass -File deploy\windows\update.ps1`
+- Stop it: `Disable-ScheduledTask DiscordTierBot`, then `Stop-ScheduledTask DiscordTierBot`
+
+Run only one copy of the bot at a time.
+
 ## Project layout
 ```
-bot.py            entry point, daily scheduler
+bot.py            entry point, scheduler
+schedule.py       last-sync tracking and missed-run catch-up
 config.py         .env loading/validation
 sheets.py         Google Sheet CSV fetch + parsing
 sync.py           role planning (pure) + applying changes
