@@ -67,8 +67,8 @@ Run `/sync dry_run:true` first and read the report before doing a live sync.
 4. SSH in (the **SSH** button in the console), then:
    ```bash
    sudo apt-get update && sudo apt-get install -y git
-   git clone https://github.com/thdl-a/elc-discord-tier-association.git
-   cd elc-discord-tier-association
+   git clone https://github.com/thdl-a/discord-tier-sync-bot.git
+   cd discord-tier-sync-bot
    nano .env              # paste the contents of your local .env
    ./deploy/setup.sh      # installs everything and starts the bot as a service
    ```
